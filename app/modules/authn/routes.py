@@ -47,10 +47,10 @@ def _auth_rl(name: str):  # 生成按IP限流的依赖函数，name参数用来�
         )
     )
 
-
-_rl_register = _auth_rl(RL_AUTH_REGISTER)  # 注册接口限流依赖
-_rl_login = _auth_rl(RL_AUTH_LOGIN)  # 登录接口限流依赖
-_rl_refresh = _auth_rl(RL_AUTH_REFRESH)  # # 刷新接口限流依赖
+# 三个都是用IP进行限流，但是用途不同，所以有三个不同的变量
+_rl_register = _auth_rl(RL_AUTH_REGISTER)   # 注册接口限流依赖
+_rl_login = _auth_rl(RL_AUTH_LOGIN)         # 登录接口限流依赖
+_rl_refresh = _auth_rl(RL_AUTH_REFRESH)     # 刷新接口限流依赖
 
 
 @router.post(
@@ -60,7 +60,7 @@ _rl_refresh = _auth_rl(RL_AUTH_REFRESH)  # # 刷新接口限流依赖
     dependencies=[Depends(_rl_register)],
 )
 async def register(req: RegisterReq, response: Response, db: AsyncSession = Depends(get_db)):
-    async with db.begin():  # 事务打开
+    async with db.begin_nested():  # 事务打开，执行SQL语句，因为使用with所以事物结束会自动提交
         exists = (await db.execute(select(User).where(User.email == req.email))).scalar_one_or_none()  # 根据结果数量返回不同内容
         if exists:
             record(
@@ -73,8 +73,8 @@ async def register(req: RegisterReq, response: Response, db: AsyncSession = Depe
 
         user = User(email=req.email, password_hash=hash_password(req.password))
         db.add(user)  # 加入session
-        await db.flush()  # user.id生成postgres的identity或者sequence
-        await db.refresh(user)  # refresh把数据库生成字段回填到orm对象
+        await db.flush()  # user.id生成postgres的identity或者sequence；拿到生成的主键
+        await db.refresh(user)  # refresh把数据库生成字段回填到orm对象；将生成的主键添加到user中
 
     record(
         action="auth.register",
@@ -110,7 +110,7 @@ async def login(
     if not verify_password(req.password, user.password_hash):
         record(action="auth.login", status="deny", http_status=401, meta={"email": str(req.email)})
         raise_err("auth.credentials_invalid")
-
+    # token多加了一个tokenver，用于控制token失效；
     token_ver = await bump_tokenver(redis, int(user.id))  # token version自增，让所有旧的access token立即失效，这里全端踢下线
     token_ver = int(token_ver)
 
@@ -142,7 +142,7 @@ async def login(
     return ok_no_store(response, data)
 
 
-@router.post(  # 刷新，主要是refresh token校验和消费一次性完成，然后颁发新的access和新的refresh
+@router.post(  # 刷新，主要是refresh token校验和消费一次性完成，然后颁发新的access和新的refresh。
     "/refresh",
     response_model=ApiResponse[TokenResp],
     dependencies=[Depends(_rl_refresh)],

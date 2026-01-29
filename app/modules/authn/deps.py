@@ -19,7 +19,7 @@ from app.modules.security.jwt import decode_access_token
 bearer_scheme = HTTPBearer(auto_error=False)
 # 定义Bearer认证解析器auto_error=False表示没有token时不自动抛403，由我们自己手工处理
 
-async def get_current_user(  # 获取当前登录用户
+async def get_current_user(  # 获取当前登录用户，用于验证当前用户是否合法
     creds: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),
     redis=Depends(get_redis),
@@ -57,7 +57,7 @@ async def get_current_user(  # 获取当前登录用户
             meta={"where": "get_current_user", "user_id": int(payload.user_id)},
         )
         raise_err("auth.access_token_expired")
-
+    # 通过调用函数的方式写SQL语句，scalar...是取一个或不取的方法
     user = (await db.execute(select(User).where(User.id == payload.user_id))).scalar_one_or_none()
     if not user or not bool(user.is_active):
         record(

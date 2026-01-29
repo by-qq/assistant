@@ -22,7 +22,7 @@ from app.modules.admin.routes import router as admin_router
 from app.modules.authn.routes import router as auth_router
 from app.modules.authz.seed_sync import sync_authz
 
-
+# lifespan 上下文管理器，
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     setup_logging(level=settings.log_level)
@@ -94,7 +94,7 @@ app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(admin_router)
 
-install_openapi(app)
+install_openapi(app)    # 给文档准备的
 
 if __name__ == "__main__":
     import uvicorn

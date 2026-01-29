@@ -1,3 +1,4 @@
+# 一般来说，能够单独运行，将seed中的权限同步到数据库
 from __future__ import annotations
 
 from sqlalchemy import select
