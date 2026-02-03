@@ -20,7 +20,11 @@ from app.infra.db.session import create_session_maker
 from app.infra.elasticsearch_client import create_es_client
 from app.modules.admin.routes import router as admin_router
 from app.modules.authn.routes import router as auth_router
+from app.modules.kb.routes import router as kb_router
 from app.modules.authz.seed_sync import sync_authz
+from infra.blob_storage.local_fs import LocalFSStorage
+from infra.qdrant_client import create_qdrant_client
+
 
 # lifespan 上下文管理器，
 @asynccontextmanager
@@ -28,8 +32,8 @@ async def lifespan(application: FastAPI):
     setup_logging(level=settings.log_level)
 
     engine = create_engine()
-    application.state.db_engine = engine
-    application.state.db_session_maker = create_session_maker(engine)
+    application.state.db_engine = engine        # 将postgresql实例存入app.state中
+    application.state.db_session_maker = create_session_maker(engine)   # 将postgresql的async_sessionmaker存入state
 
     redis = Redis.from_url(
         settings.redis_url,
@@ -40,17 +44,20 @@ async def lifespan(application: FastAPI):
         retry_on_timeout=True,
         health_check_interval=settings.redis_health_check_interval,
     )
-    application.state.redis = redis
+    application.state.redis = redis     # 将redis实例存储到app.state中
 
-    application.state.es = create_es_client()
+    application.state.es = create_es_client()   # 将es实例存储到app.state
 
-    await run_startup_checks(application)
+    await run_startup_checks(application)       # 检测redis\sql\es是否正常连接的脚本
 
-    if settings.auto_sync_authz:
+    if settings.auto_sync_authz:        #  权限添加到数据库
         async with application.state.db_session_maker() as db:
             await sync_authz(db)
 
-    yield
+    application.state.qdrant = create_qdrant_client()
+    application.state.storage = LocalFSStorage(root_dir=str(settings.blob_local_root))
+
+    yield   # 分割声明周期节点，启动时初始化代码，关闭的时候清理代码，主要是利用生成器的特性（函数能够在这里暂停）
 
     try:
         await application.state.es.close()
@@ -93,6 +100,7 @@ if settings.security_headers_enabled:
 app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(admin_router)
+app.include_router(kb_router)
 
 install_openapi(app)    # 给文档准备的
 

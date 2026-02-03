@@ -9,8 +9,9 @@ celery_app = Celery(
     "enterprise_assistant",
     broker=settings.rabbitmq_url,
     backend=settings.celery_result_backend,
-    include=[]
-    # include=["app.tasks.example"], 删除tasks文件夹
+    include=[
+        "app.workers.tasks.kb_ingest",
+    ],
 )
 
 celery_app.conf.update(

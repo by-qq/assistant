@@ -5,6 +5,7 @@ from fastapi import Request
 def get_real_ip(request:Request) -> str | None:
     xff = request.headers.get("X-Forwarded-For")
     # X - Forwarded - For 是我经过的所有路由的列表，用,分割
+    print(xff)
     if xff:
         parts = [p.strip() for p in xff.split(",") if p.strip()]
         if parts:
