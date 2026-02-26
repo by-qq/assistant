@@ -24,6 +24,7 @@ async def readyz(request: Request):
     db_ok = False
     redis_ok = False
     es_ok = False
+    qdrant_ok = False
 
     try:
         session_maker = request.app.state.db_session_maker  # 从应用状态获取SQLAlchemy以异步的session工厂
@@ -46,9 +47,15 @@ async def readyz(request: Request):
     except Exception:
         pass
 
-    ok_all = bool(db_ok and redis_ok and es_ok)
-    return ok({"ok": ok_all, "deps": {"db": db_ok, "redis": redis_ok, "es": es_ok}})
+    try:
+        q = request.app.state.qdrant
+        q.get_collections()
+        qdrant_ok = True
+    except Exception:
+        pass
 
+    ok_all = bool(db_ok and redis_ok and es_ok and qdrant_ok)
+    return ok({"ok": ok_all, "deps": {"db": db_ok, "redis": redis_ok, "es": es_ok, "qdrant": qdrant_ok}})
 
 @router.get("/version", response_model=ApiResponse[dict])
 async def version():

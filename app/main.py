@@ -15,25 +15,27 @@ from app.api.openapi import install_openapi
 from app.api.startup_checks import run_startup_checks
 from app.core.config import settings
 from app.core.logging_setup import setup_logging
+from app.infra.blob_storage.local_fs import LocalFsStorage
 from app.infra.db.engine import create_engine
 from app.infra.db.session import create_session_maker
 from app.infra.elasticsearch_client import create_es_client
+from app.infra.qdrant_client import create_qdrant_client, ensure_collection
 from app.modules.admin.routes import router as admin_router
 from app.modules.authn.routes import router as auth_router
-from app.modules.kb.routes import router as kb_router
 from app.modules.authz.seed_sync import sync_authz
-from infra.blob_storage.local_fs import LocalFSStorage
-from infra.qdrant_client import create_qdrant_client
+from app.modules.kb.routes import router as kb_router
+from app.modules.resources.routes import router as resources_router
+
+from fastembed import TextEmbedding
 
 
-# lifespan 上下文管理器，
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     setup_logging(level=settings.log_level)
 
     engine = create_engine()
-    application.state.db_engine = engine        # 将postgresql实例存入app.state中
-    application.state.db_session_maker = create_session_maker(engine)   # 将postgresql的async_sessionmaker存入state
+    application.state.db_engine = engine
+    application.state.db_session_maker = create_session_maker(engine)
 
     redis = Redis.from_url(
         settings.redis_url,
@@ -44,20 +46,32 @@ async def lifespan(application: FastAPI):
         retry_on_timeout=True,
         health_check_interval=settings.redis_health_check_interval,
     )
-    application.state.redis = redis     # 将redis实例存储到app.state中
+    application.state.redis = redis
 
-    application.state.es = create_es_client()   # 将es实例存储到app.state
+    application.state.es = create_es_client()
 
-    await run_startup_checks(application)       # 检测redis\sql\es是否正常连接的脚本
+    qdrant = create_qdrant_client()
+    application.state.qdrant = qdrant
 
-    if settings.auto_sync_authz:        #  权限添加到数据库
+    embedder = TextEmbedding(model_name=str(settings.embedding_model))
+    dim = len(list(embedder.embed(["dim"]))[0])
+    ensure_collection(qdrant, collection=str(settings.qdrant_collection), vector_size=int(dim))
+
+    try:
+        from app.modules.rag.dense_qdrant import ensure_payload_schema
+        ensure_payload_schema(qdrant, collection=str(settings.qdrant_collection))
+    except Exception:
+        pass
+
+    application.state.storage = LocalFsStorage(root_dir=str(settings.blob_local_root))
+
+    await run_startup_checks(application)
+
+    if settings.auto_sync_authz:
         async with application.state.db_session_maker() as db:
             await sync_authz(db)
 
-    application.state.qdrant = create_qdrant_client()
-    application.state.storage = LocalFSStorage(root_dir=str(settings.blob_local_root))
-
-    yield   # 分割声明周期节点，启动时初始化代码，关闭的时候清理代码，主要是利用生成器的特性（函数能够在这里暂停）
+    yield
 
     try:
         await application.state.es.close()
@@ -100,9 +114,10 @@ if settings.security_headers_enabled:
 app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(admin_router)
+app.include_router(resources_router)
 app.include_router(kb_router)
 
-install_openapi(app)    # 给文档准备的
+install_openapi(app)
 
 if __name__ == "__main__":
     import uvicorn

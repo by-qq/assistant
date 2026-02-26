@@ -41,6 +41,10 @@ async def run_startup_checks(app) -> None:
     ok = await app.state.es.ping()
     if not ok:
         raise RuntimeError("elasticsearch_ping_failed")
-
+    # qdrant连接测试
+    try:
+        app.state.qdrant.get_collections()
+    except Exception as e:
+        raise RuntimeError("qdrant_ping_failed") from e
 
 

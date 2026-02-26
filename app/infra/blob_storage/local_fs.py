@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import hashlib
 import os
 from dataclasses import dataclass
 
 import aiofiles
 
-from app.infra.blob_storage.interface import StorageBackend, StoredObject
+from app.infra.blob_storage.interface import StorageBackend, BlobObject
 
 
 def _safe_key(key: str) -> str:
@@ -25,33 +24,33 @@ def _join(root: str, key: str) -> str:
     return p
 
 
-@dataclass(frozen=True)
-class LocalFSStorage(StorageBackend):
+@dataclass
+class LocalFsStorage(StorageBackend):
     root_dir: str
 
-    def __post_init__(self) -> None:
-        os.makedirs(self.root_dir, exist_ok=True)
+    def _path(self, key: str) -> str:
+        k = str(key or "").lstrip("/").replace("..", "_")
+        return os.path.join(self.root_dir, k)
 
-    async def put_bytes(self, *, key: str, data: bytes, content_type: str | None = None) -> StoredObject:
-        p = _join(self.root_dir, key)
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        async with aiofiles.open(p, "wb") as f:
+    async def put_bytes(self, *, key: str, data: bytes, content_type: str | None = None) -> BlobObject:
+        path = self._path(key)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        async with aiofiles.open(path, "wb") as f:
             await f.write(data)
-        etag = hashlib.sha256(data).hexdigest()
-        return StoredObject(key=key, size=len(data), content_type=content_type, etag=etag)
+        return BlobObject(key=str(key), size_bytes=int(len(data)))
 
     async def get_bytes(self, *, key: str) -> bytes:
-        p = _join(self.root_dir, key)
-        async with aiofiles.open(p, "rb") as f:
+        path = self._path(key)
+        async with aiofiles.open(path, "rb") as f:
             return await f.read()
 
-    async def exists(self, *, key: str) -> bool:
-        p = _join(self.root_dir, key)
-        return os.path.exists(p)
-
     async def delete(self, *, key: str) -> None:
-        p = _join(self.root_dir, key)
+        path = self._path(key)
         try:
-            os.remove(p)
+            os.remove(path)
         except FileNotFoundError:
             return
+
+    async def exists(self, *, key: str) -> bool:
+        path = self._path(key)
+        return bool(os.path.exists(path))
